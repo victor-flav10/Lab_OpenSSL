@@ -18,42 +18,77 @@ Entorno de Trabajo: Windows 11, WampServer64, PHP 8.5.0, Visual Studio Code, Ope
 # Parte 1: Tabla de Funciones Criptográficas Utilizadas
 
 
-|Función PHP | Propósito Principal | Parámetros Principales | Valor Devuelto | Explicación Criptográfica|
+|Componente / Función | Propósito Principal | Parámetros Principales | Valor Devuelto | Explicación Técnica y de Seguridad|
 |-----------|---------------------|------------------------|----------------|---------------------------|
-|`openssl_pkey_new()`|Genera un nuevo par de claves criptográficas asimétricas (pública y privada).|Array de configuración `(private_key_bits, private_key_type, etc.).`|"Un recurso (resource) con la clave en caso de éxito, o false en caso de fallo."|Utiliza algoritmos como RSA para establecer una base asimétrica donde lo que cifra la clave pública solo puede ser descifrado por la clave privada.
-|`openssl_public_encrypt()`|Cifra un texto plano utilizando exclusivamente la Clave Pública.|`$data, &$encrypted, $public_key.`|Retorna true en éxito o false en error.|Garantiza confidencialidad: solo el poseedor de la clave privada correspondiente podrá revertir el proceso y leer el mensaje.
-|`openssl_private_decrypt()`|,Revierte el cifrado asimétrico utilizando la Clave Privada.|`$data, &$decrypted, $private_key.`|Retorna true en éxito o false en error.|Permite recuperar el texto original asegurando que el mensaje fue cifrado para este par de llaves específico.
-|`openssl_sign()`|,Genera una firma criptográfica digital para un bloque de datos.|`$data, &$signature, $private_key, $algo` (ej. SHA256).|Retorna true en éxito o false en error.|Garantiza autenticidad e integridad: demuestra que el mensaje fue creado por el tenedor de la clave privada y que no ha sufrido alteraciones.
-|`openssl_verify()`|,Valida la autenticidad de una firma digital usando la Clave Pública.|`$data, $signature, $public_key, $algo.`|"Devuelve 1 si es válida, 0 si es inválida, -1 si hay error."|Permite al receptor comprobar fehacientemente que el mensaje no fue alterado en tránsito y que proviene del emisor legítimo.
-|`sodium_crypto_secretbox()`|,Realiza cifrado autenticado simétrico de alto rendimiento.|`$plain_text, $nonce, $key.`|Devuelve el texto cifrado binario.|Pertenece a Libsodium; utiliza un esquema AEAD (Authenticated Encryption with Associated Data) que previene ataques de manipulación de texto cifrado.
+|`Database::getConnection()`|Establece la conexión PDO hacia la base de datos usando un usuario con privilegios mínimos.|`$host, $dbName, $username (app_2fa_user), $password.`|Evita el uso de root o superusuarios en la aplicación, reduciendo el impacto ante una eventual vulneración de la capa web.
+|`Csrf::generarToken()` / `Csrf::validarToken()`|Genera y verifica tokens aleatorios en sesión para mitigar ataques Cross-Site Request Forgery (CSRF).|`$_SESSION['_csrf_token_2fa'], $tokenRecibido.`|string (token hex de 32 bytes) o bool (true si coincide con hash_equals).|Impide que sitios externos forjen peticiones POST válidas sin conocer el token de sesión del usuario autenticado.
+|`Sanitizador`|Limpia y normaliza entradas de usuario antes de validarlas o persistirlas.|`limpiarTexto(), limpiarUsuario(), limpiarCorreo(), limpiarCodigoOtp().`|string saneado y acotado según el tipo de dato.|Reduce riesgos de inyección, formato corrupto o caracteres no esperados mediante métodos estáticos reutilizables.
+|`RegistroFormulario`|Encapsula la lógica POO de registro, validación frontend/backend, detección de duplicados y generación de secreto 2FA.|`validarDatos(), existeDuplicado(), generarSecreto2FA(), construirOtpAuthUri(), registrarUsuario().`|Arreglo de errores, bool, secreto Base32, URI otpauth:// o int (ID insertado).|Aplica separación de responsabilidades (POO) y usa transacciones SQL (beginTransaction / commit / rollBack) para mantener consistencia.
+|`Auth2FA`|Gestiona autenticación de credenciales, cálculo/verificación TOTP (2FA/QR) y registro de auditoría.|`autenticarCredenciales(), calcularTotp(), verificarCodigo2FA(), registrarBitacora().`|`?array` (datos de usuario), código OTP de 6 dígitos, `bool` o registro en `bitacora_2fa.`|Exige dos factores antes de habilitar el acceso completo y deja trazabilidad de intentos exitosos y fallidos.
+|`HashManager`|Genera y valida hashes criptográficos de contraseñas o textos desde una interfaz POO.|`generarHash($textoPlano), validarHash($textoPlano, $hashGuardado).`|string (hash Argon2id / PASSWORD_DEFAULT) o bool.|Utiliza funciones nativas seguras de PHP (password_hash y password_verify) con sal aleatoria por cada hash.
 
 
 # Parte 2: Cuadro Comparativo (OpenSSL vs. Libsodium)
 
 |OpenSSL | |
 |---|---
-|Enfoque| Diseñado originalmente para manejar una gran variedad de protocolos complejos (como SSL/TLS, certificados X.509 y operaciones generales de infraestructura de clave pública - PKI).
-|Ventajas| Es extremadamente versátil y estándar en la industria para certificados y criptografía asimétrica (RSA/ECC).
-|Desventajas en código| Es fácil cometer errores de implementación (mal uso de vectores de inicialización o modos de operación) si no se configuran correctamente las funciones nativas.|
+|Enfoque| Restringir la cuenta usada por la aplicación únicamente a las operaciones estrictamente necesarias (SELECT, INSERT, UPDATE) sobre la base de datos del proyecto.
+|Ventajas| Limita el alcance de un compromiso de aplicación: no puede borrar tablas (DROP), alterar estructura (ALTER) ni actuar como root.
+|Consideraciones| Requiere auditar y mostrar explícitamente los permisos otorgados en pantalla mediante SHOW GRANTS y mantener credenciales separadas de administración.|
 
-|Libsodium | |
+|Autenticación 2FA + Sesión de Confirmación QR| |
 |---|---
-|Enfoque| Diseñado específicamente para ser seguro por defecto y fácil de usar por desarrolladores, minimizando los errores humanos de configuración.
-|Ventajas| Utiliza algoritmos modernos y veloces (como XSalsa20 y Poly1305). Combina el cifrado y la autenticación automáticamente en una sola función (AEAD), lo que elimina vulnerabilidades comunes de manipulación.
-|Desventajas| Menos enfocado en la gestión compleja de certificados X.509 en comparación con OpenSSL.|
+|Enfoque| Combinar validación de credenciales con verificación de código 2FA/QR y una variable de sesión dedicada ($_SESSION['qr_solicitud_confirmada']).
+|Ventajas| Añade un segundo factor basado en secreto/TOTP antes de otorgar acceso y separa claramente la fase de confirmación QR del ingreso final.
+|Consideraciones| Depende de la sincronización de hora y del correcto manejo del ciclo de vida de las variables de sesión al redirigir.|
+
+|Protección Anti-CSRF + Sanitización POO| |
+|---|---
+|Enfoque| Validar tokens aleatorios en cada formulario POST junto con sanitización y validación en cliente y servidor.
+|Ventajas| Bloquea solicitudes falsificadas entre sitios y normaliza datos de usuario, correo y códigos OTP antes de consultar o guardar.
+|Consideraciones| Exige incluir el campo oculto csrf_token en cada formulario y regenerar/validar el token en cada envío.|
 
 
 # Parte 3: Descripción del Proyecto
-Este proyecto implementa y demuestra el uso práctico de funciones criptográficas en PHP utilizando dos enfoques:
-1. **OpenSSL:** Implementación de cifrado asimétrico (RSA) y firmas digitales para garantizar confidencialidad, autenticidad e integridad.
-2. **Libsodium:** Demostración de cifrado autenticado moderno de alto rendimiento para entornos web seguros.
+Este proyecto implementa un sistema web en PHP (POO) sobre WampServer64 que cumple con los criterios del Parcial Práctico 2FA:
 
+    Base de Datos y Privilegios Mínimos: Creación de la base parcial_2fa, tablas usuarios y bitacora_2fa, y usuario limitado app_2fa_user@localhost auditado con SHOW GRANTS.
+
+    Registro, Validaciones y Código QR: Formulario con validaciones frontend/backend, verificación de usuario/correo duplicados, protección Anti-CSRF y generación de secreto/URI/QR 2FA.
+
+    Flujo Login + QR + Interfaz Hash POO: Inicio de sesión, verificación de código QR/2FA, sesión de confirmación de solicitud QR exitosa y herramienta POO para generar y validar hashes, todo con diseño CSS personalizado.
 
 ## 📁 Estructura de Archivos
-* `index.php` -> Script de cifrado y descifrado asimétrico básico (RSA).
-* `firma.php` -> Script de generación y verificación de firmas digitales (SHA256).
-* `cifrado_form.php` -> Formulario web interactivo para cifrado dinámico de mensajes.
-* `sodium.php` -> Implementación de cifrado autenticado simétrico con Libsodium.
+sql/setup_db.sql -> Script de creación de base de datos, tablas, usuario con privilegios mínimos y SHOW GRANTS.
+
+config/Database.php -> Clase de conexión PDO utilizando app_2fa_user@localhost.
+
+classes/Csrf.php -> Generación, validación y regeneración de tokens Anti-CSRF.
+
+classes/Sanitizador.php -> Clase con métodos estáticos para sanitizar textos, usuarios, correos y códigos OTP.
+
+classes/RegistroFormulario.php -> Clase POO para validar registro, evitar duplicados, generar secreto 2FA y guardar usuarios.
+
+classes/Auth2FA.php -> Clase POO para autenticar credenciales, validar códigos 2FA/TOTP y registrar bitácora.
+
+classes/HashManager.php -> Clase POO para generar y validar hashes.
+
+assets/styles.css -> Hoja de estilos CSS para formularios, tarjetas, alertas y vistas.
+
+privilegios_db.php -> Vista que muestra el comando SHOW GRANTS y los privilegios concedidos en pantalla.
+
+registro.php -> Formulario de registro con validaciones, Anti-CSRF y generación de Código QR.
+
+login_2fa.php -> Inicio de sesión previo a la solicitud de verificación de Código QR.
+
+confirmar_qr.php -> Verificación de código QR y confirmación en sesión de que la fase fue exitosa.
+
+dashboard.php -> Vista protegida tras confirmar el código QR con aviso de éxito y cierre de sesión.
+
+hash_tool.php -> Interfaz web POO para generar y validar hashes.
+
+logout.php -> Cierre limpio de sesión.
+
 
 ## 📸 Evidencias de Ejecución (Capturas de Pantalla)
 
